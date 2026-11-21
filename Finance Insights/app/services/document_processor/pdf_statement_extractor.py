@@ -26,7 +26,8 @@ class PDFStatementExtractor:
         self.assembler = LogicalTableAssembler()
         self.consolidator = CrossPDFTableConsolidator()
 
-        self.logical_tables: list[LogicalTable] = []
+        # None means consolidation is not available or is stale.
+        self.logical_tables: list[LogicalTable] | None = None
 
         if pdfs:
             self.add_pdfs(pdfs)
@@ -44,6 +45,21 @@ class PDFStatementExtractor:
                 "pdf": pdf,
                 "logical_tables": None,
             }
+
+        self.logical_tables = None
+
+    def remove_pdfs(self, pdf_names: list[str]) -> None:
+        """
+        Remove one or multiple PDFs.
+
+        Consolidated tables are invalidated and will be regenerated
+        when extract() is called.
+        """
+
+        for pdf_name in pdf_names:
+            self.pdfs.pop(pdf_name, None)
+
+        self.logical_tables = None
 
     def _process_pdf(self, pdf: dict[str, str | bytes]) -> list[LogicalTable]:
         """Extract logical tables from a single PDF."""
@@ -72,6 +88,31 @@ class PDFStatementExtractor:
 
         return logical_tables
 
+    def _consolidate(self) -> list[LogicalTable]:
+        """Consolidate logical tables from all processed PDFs."""
+
+        logical_tables_by_pdf = {
+            pdf_name: entry["logical_tables"]
+            for pdf_name, entry in self.pdfs.items()
+            if entry["logical_tables"] is not None
+        }
+
+        if not logical_tables_by_pdf:
+            self.logical_tables = []
+        else:
+            # Consolidate copies to preserve the original individual tables.
+            self.logical_tables = self.consolidator.consolidate(
+                deepcopy(logical_tables_by_pdf)
+            )
+
+        logger.info(
+            "Consolidation completed | PDFs: %d | Consolidated tables: %d",
+            len(logical_tables_by_pdf),
+            len(self.logical_tables),
+        )
+
+        return self.logical_tables
+
     def extract(self) -> list[LogicalTable]:
         """
         Process pending PDFs and consolidate tables across all PDFs.
@@ -90,21 +131,4 @@ class PDFStatementExtractor:
             if entry["logical_tables"] is None:
                 entry["logical_tables"] = self._process_pdf(entry["pdf"])
 
-        # Collect individual logical tables from all PDFs.
-        logical_tables_by_pdf = {
-            pdf_name: entry["logical_tables"]
-            for pdf_name, entry in self.pdfs.items()
-        }
-
-        # Consolidate copies to preserve the original individual tables.
-        self.logical_tables = self.consolidator.consolidate(
-            deepcopy(logical_tables_by_pdf)
-        )
-
-        logger.info(
-            "Statement extraction completed | PDFs: %d | Consolidated tables: %d",
-            len(self.pdfs),
-            len(self.logical_tables),
-        )
-
-        return self.logical_tables
+        return self._consolidate()
