@@ -6,6 +6,7 @@ from statistics import mean
 
 import pandas as pd
 
+from app.services.document_processor.column_converter import convert_column
 from app.services.document_processor.column_signature import ColumnSignature
 
 
@@ -34,6 +35,7 @@ class LogicalTable:
         # Initialize cached properties.
         self._df = None
         self._signatures = None
+        self._typed_df = None
 
     @property
     def headers(self) -> list[str]:
@@ -123,9 +125,38 @@ class LogicalTable:
 
         return self._signatures
 
+    @property
+    def typed_df(self) -> pd.DataFrame:
+        """Build and cache a DataFrame with converted column data types."""
+
+        # Convert columns only if the typed DataFrame has not been built yet.
+        if self._typed_df is None:
+
+            # Convert each column using its corresponding ColumnSignature.
+            converted_columns = [
+                convert_column(
+                    self.df.iloc[:, index],  # Get the original column by position.
+                    signature,               # Pass its detected datatype distribution.
+                )
+                for index, signature in enumerate(self.signatures)
+            ]
+
+            if converted_columns:
+                # Combine the converted Series into a single DataFrame.
+                self._typed_df = pd.concat(converted_columns, axis=1)
+
+                # Restore the original column names.
+                self._typed_df.columns = self.df.columns
+
+            else:
+                # Handle tables with no columns.
+                self._typed_df = self.df.copy()
+
+        # Return the cached DataFrame.
+        return self._typed_df
+
     def contains(self, table: LogicalTable) -> bool:
         """Check whether another table's data is present in this table."""
-
         return any(
             self.data[i:i + table.row_count] == table.data
             for i in range(self.row_count - table.row_count + 1)
@@ -133,7 +164,6 @@ class LogicalTable:
 
     def find_continuation_overlap(self, table: LogicalTable) -> int:
         """Return the largest suffix-prefix overlap for table continuation."""
-
         for size in range(min(self.row_count, table.row_count), 0, -1):
             if self.data[-size:] == table.data[:size]:
                 return size
@@ -146,7 +176,6 @@ class LogicalTable:
         overlap_length: int = 0,
     ) -> None:
         """Merge another compatible logical table."""
-
         # Only tables with identical headers can be merged directly.
         if self.headers != table.headers:
             logger.warning(
@@ -181,6 +210,7 @@ class LogicalTable:
         # Invalidate cached properties because the underlying data has changed.
         self._df = None
         self._signatures = None
+        self._typed_df = None
 
     def get_similarity(self, candidate_table: LogicalTable) -> float:
         """Calculate average column-signature similarity."""
@@ -235,7 +265,6 @@ class LogicalTable:
         move_current_to_data: bool = False,
     ) -> None:
         """Update headers and optionally preserve the old headers as data."""
-
         # Preserve the existing headers as a data row when requested.
         if move_current_to_data and self._headers:
             self._data.insert(0, self._headers.copy())
@@ -247,6 +276,7 @@ class LogicalTable:
         # Invalidate cached properties because the table structure has changed.
         self._df = None
         self._signatures = None
+        self._typed_df = None
 
         logger.debug(
             "Logical table headers updated | Sources:\n%s | "
