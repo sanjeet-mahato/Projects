@@ -1,3 +1,5 @@
+
+import json
 import logging
 
 
@@ -13,6 +15,7 @@ class PhysicalTable:
         self._data_start_index = 0
         self._headers = None
         self._headers_extras = []
+        self._serialized = None
 
     @property
     def table(self):
@@ -57,7 +60,6 @@ class PhysicalTable:
     @property
     def headers(self):
         """Extract headers lazily and cache the result."""
-
         if self._headers is None:
             self._headers = self.get_headers()
 
@@ -76,6 +78,22 @@ class PhysicalTable:
     def headers_extras(self):
         # Return additional header information, such as full-width headings.
         return self._headers_extras
+
+    @property
+    def serialized(self) -> str:
+        """Return the cached JSON representation."""
+        if self._serialized is None:
+            self._serialized = json.dumps({
+                "headers": self.headers,
+                "headers_extras": self.headers_extras,
+                "data": self.data[self.data_start_index:],
+                "source_tables": [{
+                    "pdf_name": self.pdf_name,
+                    "page": self.page,
+                }],
+            })
+
+        return self._serialized
 
     @staticmethod
     def get_header_spans(row: list) -> list[int]:

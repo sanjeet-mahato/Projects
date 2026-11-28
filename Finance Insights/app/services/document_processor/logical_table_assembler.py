@@ -62,7 +62,7 @@ class LogicalTableAssembler:
 
             # Create a logical table candidate for every physical table.
             current_page_candidates = [
-                LogicalTable(physical_table)
+                LogicalTable(physical_table.serialized)
                 for physical_table in page_tables[page_number]
             ]
 

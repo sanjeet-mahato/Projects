@@ -1,6 +1,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from statistics import mean
 
@@ -16,26 +18,56 @@ logger = logging.getLogger(__name__)
 class LogicalTable:
     """Represents an independent logical table."""
 
-    def __init__(self, physical_table):
-        # Copy the headers and header extras from the physical table.
-        self._headers = physical_table.headers.copy()
-        self._headers_extras = physical_table.headers_extras.copy()
+    def __init__(self, physical_table_serialized: str):
+        physical_table = json.loads(physical_table_serialized)
 
-        # Keep only the data rows, excluding any rows identified as headers.
-        self._data = [
-            row.copy()
-            for row in physical_table.data[
-                physical_table.data_start_index:
-            ]
-        ]
-
-        # Track the physical tables that contribute to this logical table.
-        self._source_tables = [physical_table]
+        # Initialize table properties from the serialized data.
+        self._headers = physical_table["headers"]
+        self._headers_extras = physical_table["headers_extras"]
+        self._data = physical_table["data"]
+        self._source_tables = physical_table["source_tables"]
 
         # Initialize cached properties.
         self._df = None
         self._signatures = None
         self._typed_df = None
+        self._serialized = None
+        self._id = None
+
+    def _invalidate_cache(self) -> None:
+        """Invalidate cached properties after the table is modified."""
+        self._df = None
+        self._signatures = None
+        self._typed_df = None
+        self._serialized = None
+        self._id = None
+
+    @property
+    def serialized(self) -> str:
+        """Return the cached JSON representation."""
+        if self._serialized is None:
+            self._serialized = json.dumps({
+                "headers": self._headers,
+                "headers_extras": self._headers_extras,
+                "data": self._data,
+                "source_tables": self._source_tables,
+            })
+
+        return self._serialized
+
+    @property
+    def id(self) -> str:
+        """Generate and cache a deterministic ID from table content."""
+        if self._id is None:
+            content = json.dumps(
+                [self._headers, self._data],
+                ensure_ascii=False,
+                separators=(",", ":"),
+                default=str,
+            )
+            self._id = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+        return self._id
 
     @property
     def headers(self) -> list[str]:
@@ -63,7 +95,7 @@ class LogicalTable:
         return len(self._data[0]) if self._data else 0
 
     @property
-    def source_tables(self) -> list:
+    def source_tables(self) -> list[dict]:
         """Return all physical tables contributing to this logical table."""
         return self._source_tables
 
@@ -73,7 +105,7 @@ class LogicalTable:
         pages_by_pdf = {}
 
         for table in self._source_tables:
-            pages_by_pdf.setdefault(table.pdf_name, []).append(table.page)
+            pages_by_pdf.setdefault(table["pdf_name"], []).append(table["page"])
 
         return pages_by_pdf
 
@@ -128,7 +160,6 @@ class LogicalTable:
     @property
     def typed_df(self) -> pd.DataFrame:
         """Build and cache a DataFrame with converted column data types."""
-
         # Convert columns only if the typed DataFrame has not been built yet.
         if self._typed_df is None:
 
@@ -152,7 +183,7 @@ class LogicalTable:
                 # Handle tables with no columns.
                 self._typed_df = self.df.copy()
 
-        # Return the cached DataFrame.
+        # Return the cached typed DataFrame.
         return self._typed_df
 
     def contains(self, table: LogicalTable) -> bool:
@@ -208,9 +239,7 @@ class LogicalTable:
         ))
 
         # Invalidate cached properties because the underlying data has changed.
-        self._df = None
-        self._signatures = None
-        self._typed_df = None
+        self._invalidate_cache()
 
     def get_similarity(self, candidate_table: LogicalTable) -> float:
         """Calculate average column-signature similarity."""
@@ -274,9 +303,7 @@ class LogicalTable:
         self._headers_extras = (headers_extras or []).copy()
 
         # Invalidate cached properties because the table structure has changed.
-        self._df = None
-        self._signatures = None
-        self._typed_df = None
+        self._invalidate_cache()
 
         logger.debug(
             "Logical table headers updated | Sources:\n%s | "
